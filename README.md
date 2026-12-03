@@ -83,7 +83,7 @@ Downloads the dataset and returns normalized stations in one step.
 const { fetchStations } = require('@gasolinaradar/miterd-collector');
 
 const stations = await fetchStations({
-  url: 'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/',
+  url: 'https://energia.serviciosmin.gob.es/ServiciosRestCarburantes/PreciosCarburantes/EstacionesTerrestres/',
   logger: console,
   timeout: 15000,
   retries: 3,
@@ -121,6 +121,7 @@ See [Station contract / Contrato de estación](#station-contract--contrato-de-es
 | `timeout`    | `number`                 | `15000`    | HTTP timeout in milliseconds.                                                           |
 | `retries`    | `number`                 | `3`        | Retry attempts before failing.                                                          |
 | `logger`     | `{ info, warn, debug }`  | `console`  | Injectable logger.                                                                      |
+| `fallbackUrls` | `string[]`             | legacy host | Extra URLs tried in order when `url` fails (any error). Pass `[]` to disable.          |
 | `httpClient` | `{ get(url, opts) }`     | `axios`    | Injectable HTTP client (useful for tests).                                              |
 
 **ES:**
@@ -131,6 +132,7 @@ See [Station contract / Contrato de estación](#station-contract--contrato-de-es
 | `timeout`    | `number`                 | `15000`     | Timeout HTTP en milisegundos.                                                              |
 | `retries`    | `number`                 | `3`         | Intentos de reintento antes de fallar.                                                     |
 | `logger`     | `{ info, warn, debug }`  | `console`   | Logger inyectable.                                                                         |
+| `fallbackUrls` | `string[]`             | host antiguo | URLs extra que se prueban en orden si `url` falla (cualquier error). `[]` las desactiva. |
 | `httpClient` | `{ get(url, opts) }`     | `axios`     | Cliente HTTP inyectable (útil en tests).                                                   |
 
 ---
