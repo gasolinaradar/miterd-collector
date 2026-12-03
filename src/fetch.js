@@ -3,7 +3,10 @@ const { normalizeRawStation } = require('./normalize');
 const { retry } = require('./retry');
 
 const DEFAULT_MITERD_URL =
-  'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/';
+  'https://energia.serviciosmin.gob.es/ServiciosRestCarburantes/PreciosCarburantes/EstacionesTerrestres/';
+const FALLBACK_MITERD_URLS = [
+  'https://sedeaplicaciones.minetur.gob.es/ServiciosRESTCarburantes/PreciosCarburantes/EstacionesTerrestres/',
+];
 const DEFAULT_TIMEOUT = 15000;
 const DEFAULT_RETRIES = 5;
 const DEFAULT_MIN_RETRY_MS = 2000;
@@ -23,6 +26,17 @@ function resolveUrl(urlOption) {
   return DEFAULT_MITERD_URL;
 }
 
+function resolveUrls(options) {
+  const primary = resolveUrl(options.url);
+  const fallbacks = Array.isArray(options.fallbackUrls) ? options.fallbackUrls : FALLBACK_MITERD_URLS;
+  const urls = [primary];
+  for (const candidate of fallbacks) {
+    const resolved = typeof candidate === 'string' ? candidate.trim() : '';
+    if (resolved && !urls.includes(resolved)) urls.push(resolved);
+  }
+  return urls;
+}
+
 function resolveLogger(loggerOption) {
   return loggerOption && typeof loggerOption.info === 'function' ? loggerOption : console;
 }
@@ -34,7 +48,7 @@ function resolveHttpClient(httpClientOption) {
 async function fetchStations(options = {}, hooks = {}) {
   const logger = resolveLogger(options.logger);
   const httpClient = resolveHttpClient(options.httpClient);
-  const url = resolveUrl(options.url);
+  const urls = resolveUrls(options);
   const timeout = options.timeout ?? DEFAULT_TIMEOUT;
   const retries = options.retries ?? DEFAULT_RETRIES;
   const reportProgress =
@@ -43,22 +57,31 @@ async function fetchStations(options = {}, hooks = {}) {
   reportProgress(5, { stage: 'requesting_dataset' });
   const rawStations = await retry(
     async () => {
-      logger.info('Requesting MITERD station dataset', { url });
-      const response = await httpClient.get(url, { timeout, headers: REQUEST_HEADERS });
+      let lastError;
+      for (const url of urls) {
+        try {
+          logger.info('Requesting MITERD station dataset', { url });
+          const response = await httpClient.get(url, { timeout, headers: REQUEST_HEADERS });
 
-      if (!response.data || !Array.isArray(response.data?.ListaEESSPrecio)) {
-        const error = new Error('Unexpected MITERD response payload');
-        error.retryable = false;
-        throw error;
+          if (!response.data || !Array.isArray(response.data?.ListaEESSPrecio)) {
+            const error = new Error('Unexpected MITERD response payload');
+            error.retryable = false;
+            throw error;
+          }
+
+          logger.info('Received MITERD station dataset', {
+            url,
+            status: response.status,
+            stationCount: response.data.ListaEESSPrecio?.length ?? 0,
+          });
+
+          return response.data.ListaEESSPrecio;
+        } catch (error) {
+          lastError = error;
+          logger.warn(`MITERD request failed for ${url}: ${error.message}`);
+        }
       }
-
-      logger.info('Received MITERD station dataset', {
-        url,
-        status: response.status,
-        stationCount: response.data.ListaEESSPrecio?.length ?? 0,
-      });
-
-      return response.data.ListaEESSPrecio;
+      throw lastError;
     },
     {
       retries,
@@ -91,4 +114,5 @@ async function fetchStations(options = {}, hooks = {}) {
 module.exports = {
   fetchStations,
   DEFAULT_MITERD_URL,
+  FALLBACK_MITERD_URLS,
 };

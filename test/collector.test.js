@@ -144,7 +144,13 @@ test('does not retry non-transient client errors', async () => {
 
   await assert.rejects(
     () =>
-      fetchStations({ httpClient, logger: { info() {}, warn() {} }, retries: 3, minRetryDelayMs: 1 }),
+      fetchStations({
+        httpClient,
+        logger: { info() {}, warn() {} },
+        retries: 3,
+        minRetryDelayMs: 1,
+        fallbackUrls: [],
+      }),
     /404/,
   );
   assert.equal(calls, 1);
@@ -161,7 +167,13 @@ test('does not retry an unexpected payload', async () => {
 
   await assert.rejects(
     () =>
-      fetchStations({ httpClient, logger: { info() {}, warn() {} }, retries: 3, minRetryDelayMs: 1 }),
+      fetchStations({
+        httpClient,
+        logger: { info() {}, warn() {} },
+        retries: 3,
+        minRetryDelayMs: 1,
+        fallbackUrls: [],
+      }),
     /Unexpected MITERD response payload/,
   );
   assert.equal(calls, 1);
@@ -184,9 +196,55 @@ test('honors Retry-After and gives up after the configured retries', async () =>
         logger: { info() {}, warn: (m) => warnings.push(m) },
         retries: 2,
         minRetryDelayMs: 1,
+        fallbackUrls: [],
       }),
     /503/,
   );
   assert.equal(calls, 3);
-  assert.equal(warnings.length, 2);
+  assert.equal(warnings.filter((m) => m.startsWith('Retry attempt')).length, 2);
+});
+
+test('falls back to the secondary URL when the primary returns 503', async () => {
+  const requested = [];
+  const httpClient = {
+    get: async (url) => {
+      requested.push(url);
+      if (url === 'https://primary.test/') throw httpError(503);
+      return { status: 200, data: SAMPLE_PAYLOAD };
+    },
+  };
+
+  const stations = await fetchStations({
+    httpClient,
+    logger: { info() {}, warn() {} },
+    url: 'https://primary.test/',
+    fallbackUrls: ['https://secondary.test/'],
+    retries: 0,
+  });
+
+  assert.deepEqual(requested, ['https://primary.test/', 'https://secondary.test/']);
+  assert.equal(stations.length, 1);
+});
+
+test('uses the configured URL first and skips duplicate fallbacks', async () => {
+  const requested = [];
+  const httpClient = {
+    get: async (url) => {
+      requested.push(url);
+      throw httpError(503);
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      fetchStations({
+        httpClient,
+        logger: { info() {}, warn() {} },
+        url: 'https://a.test/',
+        fallbackUrls: ['https://a.test/', 'https://b.test/'],
+        retries: 0,
+      }),
+    /503/,
+  );
+  assert.deepEqual(requested, ['https://a.test/', 'https://b.test/']);
 });
