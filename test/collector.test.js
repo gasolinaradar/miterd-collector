@@ -105,3 +105,88 @@ test('skips stations with missing coordinates instead of failing the batch', asy
   assert.equal(stations.length, 1);
   assert.equal(stations[0].sourceStationId, '2');
 });
+
+function httpError(status, headers = {}) {
+  const error = new Error(`Request failed with status code ${status}`);
+  error.response = { status, headers };
+  return error;
+}
+
+test('retries transient 503 responses and then succeeds', async () => {
+  let calls = 0;
+  const httpClient = {
+    get: async () => {
+      calls += 1;
+      if (calls < 3) throw httpError(503);
+      return { status: 200, data: SAMPLE_PAYLOAD };
+    },
+  };
+
+  const stations = await fetchStations({
+    httpClient,
+    logger: { info() {}, warn() {} },
+    retries: 3,
+    minRetryDelayMs: 1,
+  });
+
+  assert.equal(calls, 3);
+  assert.equal(stations.length, 1);
+});
+
+test('does not retry non-transient client errors', async () => {
+  let calls = 0;
+  const httpClient = {
+    get: async () => {
+      calls += 1;
+      throw httpError(404);
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      fetchStations({ httpClient, logger: { info() {}, warn() {} }, retries: 3, minRetryDelayMs: 1 }),
+    /404/,
+  );
+  assert.equal(calls, 1);
+});
+
+test('does not retry an unexpected payload', async () => {
+  let calls = 0;
+  const httpClient = {
+    get: async () => {
+      calls += 1;
+      return { status: 200, data: { foo: 1 } };
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      fetchStations({ httpClient, logger: { info() {}, warn() {} }, retries: 3, minRetryDelayMs: 1 }),
+    /Unexpected MITERD response payload/,
+  );
+  assert.equal(calls, 1);
+});
+
+test('honors Retry-After and gives up after the configured retries', async () => {
+  let calls = 0;
+  const warnings = [];
+  const httpClient = {
+    get: async () => {
+      calls += 1;
+      throw httpError(503, { 'retry-after': '0' });
+    },
+  };
+
+  await assert.rejects(
+    () =>
+      fetchStations({
+        httpClient,
+        logger: { info() {}, warn: (m) => warnings.push(m) },
+        retries: 2,
+        minRetryDelayMs: 1,
+      }),
+    /503/,
+  );
+  assert.equal(calls, 3);
+  assert.equal(warnings.length, 2);
+});
